@@ -1,233 +1,218 @@
-const root = document.documentElement;
-root.classList.add('js');
-
-// Theme toggle: flips the effective theme and remembers the choice
-const dark = matchMedia('(prefers-color-scheme: dark)');
-const isDark = () => (root.dataset.theme || (dark.matches ? 'dark' : 'light')) === 'dark';
-const toggle = document.querySelector('.theme-toggle');
-const syncToggle = () => toggle.setAttribute('aria-pressed', String(isDark()));
-syncToggle();
-dark.addEventListener('change', syncToggle);
-toggle.addEventListener('click', () => {
-  const apply = () => {
-    const next = isDark() ? 'light' : 'dark';
-    root.dataset.theme = next;
-    try { localStorage.setItem('theme', next); } catch (e) {}
-    syncToggle();
-  };
-  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return apply();
-  // Fade + zoom lives in CSS; ready rejects when a rapid click skips the transition
-  document.startViewTransition(apply).ready.catch(() => {});
-});
-
-// Active nav link for the section in view
-const links = new Map([...document.querySelectorAll('.nav-links a')].map(a => [a.hash.slice(1), a]));
-// The last section is too short to reach the observer band, so the bottom of the page claims it
-const atBottom = () => innerHeight + scrollY >= root.scrollHeight - 2;
-let inView = null;
-const markActive = () => {
-  const a = atBottom() ? [...links.values()].pop() : links.get(inView);
-  if (!a) return;
-  links.forEach(l => l.removeAttribute('aria-current'));
-  a.setAttribute('aria-current', 'true');
-};
-const navObserver = new IntersectionObserver(entries => {
-  for (const e of entries) if (e.isIntersecting) inView = e.target.id;
-  markActive();
-}, { rootMargin: '-45% 0px -50% 0px' });
-document.querySelectorAll('main section[id]').forEach(s => navObserver.observe(s));
-
-// Scroll reveal (CSS only hides .reveal when motion is allowed)
-const revealObserver = new IntersectionObserver(entries => {
-  for (const e of entries) {
-    if (e.isIntersecting) { e.target.classList.add('is-visible'); revealObserver.unobserve(e.target); }
-  }
-}, { rootMargin: '0px 0px -10% 0px' });
-document.querySelectorAll('.reveal').forEach(el => revealObserver.observe(el));
-
-// Back to top
-const toTop = document.querySelector('.to-top');
-const onScroll = () => { toTop.hidden = scrollY < 400; markActive(); };
-addEventListener('scroll', onScroll, { passive: true });
-onScroll();
-toTop.addEventListener('click', () => {
-  scrollTo({ top: 0 });
-  document.querySelector('.brand').focus({ preventScroll: true });
-});
-
-document.getElementById('year').textContent = new Date().getFullYear();
-
-// Hero typewriter: every char stays in the layout (visibility only), so nothing below moves
-const cursor = Object.assign(document.createElement('span'), { className: 'cursor', textContent: '_' });
-cursor.setAttribute('aria-hidden', 'true');
-const heroH1 = document.querySelector('.hero h1');
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) heroH1.append(cursor);
-else {
-  const split = el => {
-    // Screen readers get one full copy; the typed version is hidden from them
-    const sr = Object.assign(document.createElement('span'), { className: 'sr-only', textContent: el.textContent });
-    const typed = document.createElement('span');
-    typed.setAttribute('aria-hidden', 'true');
-    typed.append(...el.childNodes);
-    el.append(sr, typed);
-    const walker = document.createTreeWalker(typed, NodeFilter.SHOW_TEXT);
-    const texts = [];
-    while (walker.nextNode()) texts.push(walker.currentNode);
-    return texts.flatMap(t => {
-      const chars = [...t.data].map(c => Object.assign(document.createElement('span'), { className: 'tw', textContent: c }));
-      t.replaceWith(...chars);
-      return chars;
-    });
-  };
-  const type = (chars, ms) => new Promise(done => {
-    let i = 0;
-    const tick = () => {
-      if (i === chars.length) return done();
-      chars[i].classList.remove('tw');
-      chars[i++].after(cursor);
-      setTimeout(tick, ms);
-    };
-    tick();
+document.querySelectorAll('[data-up]').forEach((h) => {
+  const t = h.textContent.trim().split(/\s+/);
+  h.textContent = '';
+  t.forEach((w, i) => {
+    const o = document.createElement('span'),
+      s = document.createElement('span');
+    o.className = 'up';
+    s.style.setProperty('--i', i);
+    s.textContent = w;
+    o.append(s);
+    h.append(o, i < t.length - 1 ? ' ' : '');
   });
-  const eyebrowChars = split(document.querySelector('.hero .eyebrow'));
-  const h1Chars = split(heroH1);
-  type(eyebrowChars, 1000 / eyebrowChars.length) // ~1s each part, whatever the text length
-    .then(() => type(h1Chars, 1000 / h1Chars.length));
-}
-
-// Cursor spotlight: transform-only updates (compositor), at most one per frame
-if (matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  const glow = document.createElement('div');
-  glow.className = 'spotlight';
-  glow.setAttribute('aria-hidden', 'true');
-  document.body.prepend(glow);
-  let x = 0, y = 0, frame = 0;
-  addEventListener('pointermove', e => {
-    x = e.clientX; y = e.clientY;
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      glow.style.transform = `translate3d(${x - 300}px, ${y - 300}px, 0)`;
-      glow.classList.add('is-on');
-    });
-  }, { passive: true });
-  document.documentElement.addEventListener('pointerleave', () => glow.classList.remove('is-on'));
-}
-
-// Copy email: on clipboard failure the mailto link next to it still works
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const mailLink = document.querySelector('.meta a[href^="mailto:"]');
-const toast = document.querySelector('.toast');
-let toastTimer = 0;
-const showToast = msg => {
-  toast.textContent = msg;
-  toast.classList.add('is-on');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('is-on'), 2000);
-};
-const copyEmail = async () => {
-  try {
-    await navigator.clipboard.writeText(mailLink.href.slice(7));
-    showToast('Email copied');
-  } catch (e) {}
-};
-document.querySelector('.copy-btn').addEventListener('click', copyEmail);
-
-// Command palette
-const palette = document.querySelector('.palette');
-const paletteInput = palette.querySelector('.palette-input');
-const paletteList = palette.querySelector('.palette-list');
-const paletteEmpty = palette.querySelector('.palette-empty');
-const social = label => document.querySelector(`.socials a[aria-label="${label}"]`).href;
-const commands = [
-  ...[...links.values()].map(a => ({ label: `Go to ${a.textContent}`, run: () => a.click() })),
-  { label: 'Toggle theme', run: () => toggle.click() },
-  { label: 'Copy email', run: copyEmail },
-  { label: 'Open GitHub', run: () => open(social('GitHub'), '_blank', 'noopener') },
-  { label: 'Open LinkedIn', run: () => open(social('LinkedIn'), '_blank', 'noopener') },
-  { label: 'Download / Print CV', run: () => print() },
-];
-let shown = [], active = 0;
-const setActive = i => {
-  const opts = paletteList.children;
-  if (!opts.length) return paletteInput.removeAttribute('aria-activedescendant');
-  active = (i + opts.length) % opts.length;
-  [...opts].forEach((o, j) => o.setAttribute('aria-selected', String(j === active)));
-  paletteInput.setAttribute('aria-activedescendant', opts[active].id);
-  opts[active].scrollIntoView({ block: 'nearest' });
-};
-const renderPalette = () => {
-  const q = paletteInput.value.trim().toLowerCase();
-  shown = commands.filter(c => c.label.toLowerCase().includes(q));
-  paletteList.replaceChildren(...shown.map((c, i) => {
-    const li = Object.assign(document.createElement('li'), { id: `cmd-${i}`, textContent: c.label });
-    li.setAttribute('role', 'option');
-    li.addEventListener('click', () => runCommand(i));
-    return li;
-  }));
-  paletteEmpty.hidden = shown.length > 0;
-  setActive(0);
-};
-// Close first so focus returns to the page before the action (e.g. anchor jump) runs
-const runCommand = i => { const c = shown[i]; if (!c) return; palette.close(); c.run(); };
-const openPalette = () => {
-  if (palette.open) return;
-  paletteInput.value = '';
-  renderPalette();
-  palette.showModal();
-};
-paletteInput.addEventListener('input', renderPalette);
-paletteInput.addEventListener('keydown', e => {
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(active + (e.key === 'ArrowDown' ? 1 : -1)); }
-  else if (e.key === 'Enter') { e.preventDefault(); runCommand(active); }
 });
-palette.addEventListener('click', e => {
-  const r = palette.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) palette.close();
-});
-document.addEventListener('keydown', e => {
-  const typing = e.target.closest('input, textarea, select, [contenteditable]');
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
-  else if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openPalette(); }
-});
-const hint = document.querySelector('.kbd-hint');
-if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
-  hint.querySelector('kbd').textContent = '⌘K';
-  hint.setAttribute('aria-keyshortcuts', 'Meta+K');
-}
-hint.addEventListener('click', openPalette);
-
-// Card hover glow: one delegated listener feeds the card-relative cursor position to CSS
-if (matchMedia('(hover: hover) and (pointer: fine)').matches && !reducedMotion) {
-  addEventListener('pointermove', e => {
-    const card = e.target.closest?.('.card');
-    if (!card) return;
-    const r = card.getBoundingClientRect();
-    card.style.setProperty('--mx', `${e.clientX - r.left}px`);
-    card.style.setProperty('--my', `${e.clientY - r.top}px`);
-  }, { passive: true });
-}
-
-// Highlight numbers: years since Sep 2021, then count up once when in view
-const now = new Date();
-const years = now.getFullYear() - 2021 - (now.getMonth() < 8 ? 1 : 0);
-const yearsTile = document.querySelector('.stat-num[data-suffix]');
-yearsTile.textContent = yearsTile.nextElementSibling.textContent = `${years}+`;
-const statNums = [...document.querySelectorAll('.stat-num')];
-if (!reducedMotion) {
-  const finals = statNums.map(el => parseInt(el.textContent, 10));
-  const render = p => statNums.forEach((el, i) => { el.textContent = Math.round(finals[i] * p) + (el.dataset.suffix || ''); });
-  render(0);
-  const statsObserver = new IntersectionObserver(entries => {
-    if (!entries[0].isIntersecting) return;
-    statsObserver.disconnect();
-    const start = performance.now();
-    const step = t => {
-      const p = Math.min(1, Math.max(0, t - start) / 1000);
-      render(1 - (1 - p) ** 3); // ease-out cubic
-      if (p < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+{
+  const root = document.documentElement,
+    calm = matchMedia('(prefers-reduced-motion: reduce)');
+  // mode: dark unless the visitor chose otherwise
+  const sync = () =>
+    document.querySelectorAll('[data-mode]').forEach((b) => {
+      const t = root.dataset.theme == 'dark' ? 'White mode' : 'Dark mode';
+      b.querySelector('span').textContent = t;
+    }) ||
+    document
+      .querySelector('meta[name=theme-color]')
+      ?.setAttribute('content', root.dataset.theme == 'dark' ? '#121016' : '#f6f5f8');
+  const flip = () => {
+    root.dataset.theme = root.dataset.theme == 'dark' ? 'light' : 'dark';
+    try {
+      localStorage.setItem('theme', root.dataset.theme);
+    } catch {}
+    sync();
+  };
+  document.querySelectorAll('[data-mode]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (!document.startViewTransition || calm.matches) return flip();
+      const r = b.getBoundingClientRect(),
+        x = r.left + r.width / 2,
+        y = r.top + r.height / 2,
+        R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      document
+        .startViewTransition(flip)
+        .ready.then(() =>
+          root.animate(
+            { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${R}px at ${x}px ${y}px)`] },
+            {
+              duration: 550,
+              easing: 'cubic-bezier(.4,0,.2,1)',
+              pseudoElement: '::view-transition-new(root)',
+            },
+          ),
+        )
+        .catch(() => {});
+    }),
+  );
+  sync();
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    let ok = true;
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy);
+    } catch {
+      const a = document.createElement('textarea');
+      a.value = b.dataset.copy;
+      document.body.append(a);
+      a.select();
+      ok = document.execCommand('copy');
+      a.remove();
+    }
+    b.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+    clearTimeout(b._t);
+    b._t = setTimeout(() => (b.textContent = 'Copy'), 1600);
   });
-  statsObserver.observe(document.querySelector('.stats'));
+  document.querySelectorAll('[data-print]').forEach((b) => b.addEventListener('click', () => print()));
+  // current section in the navigation
+  const links = [...document.querySelectorAll('[data-spy] a[href^="#"]')],
+    map = new Map(links.map((a) => [document.querySelector(a.hash), a]));
+  const spy = new IntersectionObserver(
+    (es) =>
+      es.forEach((e) => {
+        if (e.isIntersecting)
+          links.forEach((a) =>
+            a == map.get(e.target)
+              ? a.setAttribute('aria-current', 'true')
+              : a.removeAttribute('aria-current'),
+          );
+      }),
+    { rootMargin: '-30% 0px -65% 0px' },
+  );
+  map.forEach((a, s) => s && spy.observe(s));
+}
+{
+  // project cards stack: the one underneath steps back
+  const J = [...document.querySelectorAll('.job')];
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    MO.add(document.querySelector('.deck'), () =>
+      J.forEach((j, i) => {
+        const n = J[i + 1];
+        if (!n) return;
+        const a = j.getBoundingClientRect(),
+          b = n.getBoundingClientRect();
+        j.style.setProperty(
+          '--k',
+          innerWidth > 900 ? MO.clamp(1 - (b.top - a.top) / a.height).toFixed(4) : 0,
+        );
+      }),
+    );
+
+  // the header turns solid once the page scrolls past the 3D story
+  const top = document.querySelector('.top'),
+    story = document.querySelector('.story');
+  const head = () => top.classList.toggle('solid', story.getBoundingClientRect().bottom < 76);
+  addEventListener('scroll', head, { passive: true });
+  addEventListener('resize', head);
+  head();
+
+  // years at Threenitas, counted from September 2021
+  const now = new Date();
+  document.querySelector('#years').textContent =
+    now.getFullYear() - 2021 - (now.getMonth() < 8 ? 1 : 0) + '+';
+  document.querySelector('#year').textContent = now.getFullYear();
+}
+
+// command menu: Ctrl K, Cmd K or /
+{
+  const box = document.querySelector('.palette'),
+    input = box.querySelector('input'),
+    list = box.querySelector('ul'),
+    none = box.querySelector('p'),
+    key = document.querySelector('.key');
+  const go = (h) => () => {
+      location.hash = h;
+      document.querySelector(h).scrollIntoView();
+    },
+    site = (u) => () => open(u, '_blank', 'noopener'),
+    press = (s) => () => document.querySelector(s).click();
+  const commands = [
+    ['Go to CMS platforms', go('#cms')],
+    ['Go to Front-end', go('#front-end')],
+    ['Go to Web analytics', go('#analytics')],
+    ['Go to About', go('#about')],
+    ['Go to Selected work', go('#work')],
+    ['Go to Skills', go('#skills')],
+    ['Go to Education', go('#education')],
+    ['Go to Interests', go('#interests')],
+    ['Go to Contact', go('#contact')],
+    ['Switch between dark and white mode', press('[data-mode]')],
+    ['Copy email address', press('[data-copy]')],
+    ['Open GitHub', site('https://github.com/giannisBFMV')],
+    ['Open LinkedIn', site('https://www.linkedin.com/in/john-efthimiou-516103243/')],
+    ['Print or save CV', () => print()],
+  ];
+  let shown = [],
+    at = 0;
+  const pick = (i) => {
+    const o = list.children;
+    if (!o.length) return input.removeAttribute('aria-activedescendant');
+    at = (i + o.length) % o.length;
+    [...o].forEach((e, j) => e.setAttribute('aria-selected', j == at));
+    input.setAttribute('aria-activedescendant', o[at].id);
+    o[at].scrollIntoView({ block: 'nearest' });
+  };
+  const run = (i) => {
+    const c = shown[i];
+    if (c) {
+      box.close();
+      c[1]();
+    }
+  };
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    shown = commands.filter((c) => c[0].toLowerCase().includes(q));
+    list.replaceChildren(
+      ...shown.map((c, i) => {
+        const li = document.createElement('li');
+        li.id = 'cmd-' + i;
+        li.role = 'option';
+        li.textContent = c[0];
+        li.addEventListener('click', () => run(i));
+        return li;
+      }),
+    );
+    none.hidden = shown.length > 0;
+    pick(0);
+  };
+  const show = () => {
+    if (box.open) return;
+    input.value = '';
+    draw();
+    box.showModal();
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', (e) => {
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (d) {
+      e.preventDefault();
+      pick(at + d);
+    } else if (e.key == 'Enter') {
+      e.preventDefault();
+      run(at);
+    }
+  });
+  box.addEventListener('click', (e) => {
+    if (e.target == box) box.close();
+  });
+  document.addEventListener('keydown', (e) => {
+    const typing = e.target.closest?.('input, textarea, select');
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() == 'k') {
+      e.preventDefault();
+      show();
+    } else if (e.key == '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      show();
+    }
+  });
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) key.textContent = '⌘ K';
+  key.addEventListener('click', show);
 }
